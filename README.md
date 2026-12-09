@@ -33,7 +33,8 @@ pip install pandas
 1. Prepare your log file in JSON Lines format (one JSON object per line) and save it as `security_logs.json` — the included file is a working example
 2. Run the analyzer:
 ```bash
-python log_analyzer.py
+python log_analyzer.py                      # analyzes security_logs.json
+python log_analyzer.py path/to/logs.json -t 10   # custom file and threshold
 ```
 
 ## Configuration

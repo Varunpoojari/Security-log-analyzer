@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from log_analyzer import SecurityLogAnalyzer
+from log_analyzer import SecurityLogAnalyzer, main
 
 
 def event(ip="10.0.0.1", status="failed", event_type="login_attempt"):
@@ -146,3 +146,22 @@ def test_missing_required_column_raises_clear_error(tmp_path):
 
     with pytest.raises(ValueError, match="missing required column.*event_type"):
         analyzer.detect_basic_anomalies()
+
+
+def test_cli_threshold_option(tmp_path, capsys):
+    path = write_logs(tmp_path / "logs.json", [event() for _ in range(3)])
+
+    assert main([path]) == 0
+    assert "No anomalies detected" in capsys.readouterr().out
+
+    assert main([path, "--threshold", "2"]) == 0
+    assert "Suspicious activity from IP: 10.0.0.1" in capsys.readouterr().out
+
+
+def test_cli_returns_error_for_missing_file(tmp_path):
+    assert main([str(tmp_path / "missing.json")]) == 1
+
+
+def test_cli_returns_error_for_missing_columns(tmp_path):
+    path = write_logs(tmp_path / "logs.json", [{"event_type": "login_attempt"}])
+    assert main([path]) == 1
