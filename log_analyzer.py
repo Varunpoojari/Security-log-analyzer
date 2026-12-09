@@ -1,7 +1,7 @@
 import argparse
 import json
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 
 import pandas as pd
 
@@ -106,7 +106,7 @@ class SecurityLogAnalyzer:
                 "type": "suspicious_login_attempts",
                 "ip_address": ip,
                 "count": int(ip_counts[ip]),
-                "timestamp": datetime.now().isoformat()
+                "timestamp": datetime.now(timezone.utc).isoformat()
             })
 
         return self.anomalies
