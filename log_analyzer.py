@@ -1,5 +1,7 @@
+import argparse
 import json
-from datetime import datetime
+import sys
+from datetime import datetime, timezone
 
 import pandas as pd
 
@@ -104,25 +106,55 @@ class SecurityLogAnalyzer:
                 "type": "suspicious_login_attempts",
                 "ip_address": ip,
                 "count": int(ip_counts[ip]),
-                "timestamp": datetime.now().isoformat()
+                "timestamp": datetime.now(timezone.utc).isoformat()
             })
 
         return self.anomalies
 
-if __name__ == "__main__":
-    analyzer = SecurityLogAnalyzer()
+
+def main(argv=None):
+    """Command-line entry point. Returns a process exit code."""
+    parser = argparse.ArgumentParser(
+        description="Detect suspicious failed-login activity in a JSON Lines security log."
+    )
+    parser.add_argument(
+        "log_file",
+        nargs="?",
+        default="security_logs.json",
+        help="path to the JSON Lines log file (default: security_logs.json)",
+    )
+    parser.add_argument(
+        "-t",
+        "--threshold",
+        type=int,
+        default=5,
+        help="flag IPs with more than this many failed logins (default: 5)",
+    )
+    args = parser.parse_args(argv)
+
+    analyzer = SecurityLogAnalyzer(failed_login_threshold=args.threshold)
     print("Starting security log analysis...")
 
-    # Load and analyze the log file
-    if analyzer.load_log_file("security_logs.json"):
-        print("Log file loaded successfully!")
-        anomalies = analyzer.detect_basic_anomalies()
+    if not analyzer.load_log_file(args.log_file):
+        return 1
+    print("Log file loaded successfully!")
 
-        if anomalies:
-            print("\nDetected Anomalies:")
-            for anomaly in anomalies:
-                print(f"\nSuspicious activity from IP: {anomaly['ip_address']}")
-                print(f"Number of failed attempts: {anomaly['count']}")
-                print(f"Detected at: {anomaly['timestamp']}")
-        else:
-            print("\nNo anomalies detected")
+    try:
+        anomalies = analyzer.detect_basic_anomalies()
+    except ValueError as e:
+        print(f"Error analyzing log file: {e}")
+        return 1
+
+    if anomalies:
+        print("\nDetected Anomalies:")
+        for anomaly in anomalies:
+            print(f"\nSuspicious activity from IP: {anomaly['ip_address']}")
+            print(f"Number of failed attempts: {anomaly['count']}")
+            print(f"Detected at: {anomaly['timestamp']}")
+    else:
+        print("\nNo anomalies detected")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

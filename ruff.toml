@@ -1,0 +1,2 @@
+# CI tests Python 3.10+, so do not suggest 3.11-only APIs such as datetime.UTC
+target-version = "py310"
