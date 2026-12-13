@@ -74,6 +74,8 @@ class SecurityLogAnalyzer:
         """
         Detect basic anomalies in the logs:
         - IP addresses with many failed login attempts
+        - successful logins that follow that many failures from the same IP,
+          which suggests a password was guessed
 
         Each call re-analyzes the loaded data and replaces the previous
         findings, so calling it more than once does not duplicate anomalies.
@@ -118,7 +120,40 @@ class SecurityLogAnalyzer:
                 "timestamp": datetime.now(timezone.utc).isoformat()
             })
 
+        self.anomalies.extend(self._successes_after_failures())
         return self.anomalies
+
+    def _events_in_time_order(self):
+        """Login events sorted by timestamp, or in file order if any is unreadable."""
+        logins = self.log_data[self.log_data["event_type"] == "login_attempt"]
+        if "timestamp" not in logins.columns:
+            return logins
+        times = pd.to_datetime(
+            logins["timestamp"], errors="coerce", utc=True, format="ISO8601"
+        )
+        if times.isna().any():
+            return logins
+        return logins.loc[times.sort_values(kind="stable").index]
+
+    def _successes_after_failures(self):
+        """Successful logins preceded by more failures than the threshold."""
+        failures = {}
+        findings = []
+        for event in self._events_in_time_order().to_dict("records"):
+            ip, status = event["source_ip"], event["status"]
+            if status == "failed":
+                failures[ip] = failures.get(ip, 0) + 1
+            elif status == "success":
+                # A success ends the run, so each one is judged on its own
+                count = failures.pop(ip, 0)
+                if count > self.failed_login_threshold:
+                    findings.append({
+                        "type": "successful_login_after_failures",
+                        "ip_address": ip,
+                        "count": count,
+                        "timestamp": datetime.now(timezone.utc).isoformat()
+                    })
+        return findings
 
 
 def main(argv=None):
@@ -158,6 +193,8 @@ def main(argv=None):
         print("\nDetected Anomalies:")
         for anomaly in anomalies:
             print(f"\nSuspicious activity from IP: {anomaly['ip_address']}")
+            if anomaly["type"] == "successful_login_after_failures":
+                print("Login SUCCEEDED after repeated failures: check this account")
             print(f"Number of failed attempts: {anomaly['count']}")
             print(f"Detected at: {anomaly['timestamp']}")
     else:

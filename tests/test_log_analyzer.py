@@ -186,3 +186,38 @@ def test_a_line_that_is_not_an_object_is_rejected(tmp_path, capsys, line):
 
     assert not SecurityLogAnalyzer().load_log_file(str(path))
     assert "line 2 is not a JSON object" in capsys.readouterr().out
+
+
+def timed(minute, status, ip="10.0.0.1"):
+    return {**event(ip=ip, status=status), "timestamp": f"2024-02-02T10:{minute:02d}:00"}
+
+
+def successes(anomalies):
+    return [a for a in anomalies if a["type"] == "successful_login_after_failures"]
+
+
+def test_success_after_many_failures_is_flagged(loaded):
+    events = [timed(m, "failed") for m in range(6)] + [timed(6, "success")]
+
+    found = successes(loaded(events).detect_basic_anomalies())
+
+    assert [(a["ip_address"], a["count"]) for a in found] == [("10.0.0.1", 6)]
+
+
+def test_order_comes_from_timestamps_not_file_position(loaded):
+    events = [timed(6, "success")] + [timed(m, "failed") for m in range(6)]
+
+    assert len(successes(loaded(events).detect_basic_anomalies())) == 1
+
+
+def test_success_before_the_failures_is_not_flagged(loaded):
+    events = [timed(0, "success")] + [timed(m, "failed") for m in range(1, 7)]
+
+    assert not successes(loaded(events).detect_basic_anomalies())
+
+
+def test_an_earlier_success_resets_the_failure_count(loaded):
+    events = [timed(m, "failed") for m in range(3)] + [timed(3, "success")]
+    events += [timed(m, "failed") for m in range(4, 7)] + [timed(7, "success")]
+
+    assert not successes(loaded(events).detect_basic_anomalies())
