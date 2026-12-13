@@ -165,3 +165,24 @@ def test_cli_returns_error_for_missing_file(tmp_path):
 def test_cli_returns_error_for_missing_columns(tmp_path):
     path = write_logs(tmp_path / "logs.json", [{"event_type": "login_attempt"}])
     assert main([path]) == 1
+
+
+def test_invalid_utf8_does_not_stop_the_analysis(tmp_path):
+    lines = [json.dumps(event()).encode() for _ in range(6)]
+    lines.append(b'{"event_type": "login_attempt", "status": "failed", '
+                 b'"source_ip": "10.0.0.1", "user": "\xff\xfe"}')
+    path = tmp_path / "logs.json"
+    path.write_bytes(b"\n".join(lines))
+    analyzer = SecurityLogAnalyzer()
+
+    assert analyzer.load_log_file(str(path))
+    assert analyzer.detect_basic_anomalies()[0]["count"] == 7
+
+
+@pytest.mark.parametrize("line", ["5", '"text"', "[1, 2]", "null"])
+def test_a_line_that_is_not_an_object_is_rejected(tmp_path, capsys, line):
+    path = tmp_path / "logs.json"
+    path.write_text(json.dumps(event()) + "\n" + line)
+
+    assert not SecurityLogAnalyzer().load_log_file(str(path))
+    assert "line 2 is not a JSON object" in capsys.readouterr().out

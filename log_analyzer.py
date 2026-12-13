@@ -31,7 +31,9 @@ class SecurityLogAnalyzer:
         Load a log file for analysis
 
         The file must be in JSON Lines format (one JSON object per line).
-        Blank lines are ignored.
+        Blank lines are ignored. Bytes that are not valid UTF-8 are replaced
+        rather than rejected: usernames and user agents in auth logs are chosen
+        by whoever is connecting, and must not be able to stop the analysis.
 
         Args:
             file_path (str): Path to the log file
@@ -41,19 +43,26 @@ class SecurityLogAnalyzer:
         """
         records = []
         try:
-            with open(file_path, "r", encoding="utf-8") as file:
+            with open(file_path, "r", encoding="utf-8", errors="replace") as file:
                 for line_number, line in enumerate(file, start=1):
                     line = line.strip()
                     if not line:
                         continue
                     try:
-                        records.append(json.loads(line))
+                        record = json.loads(line)
                     except json.JSONDecodeError as e:
                         print(
                             f"Error loading log file: invalid JSON on line "
                             f"{line_number}: {e.msg}"
                         )
                         return False
+                    if not isinstance(record, dict):
+                        print(
+                            f"Error loading log file: line {line_number} "
+                            f"is not a JSON object"
+                        )
+                        return False
+                    records.append(record)
         except OSError as e:
             print(f"Error loading log file: {e}")
             return False
