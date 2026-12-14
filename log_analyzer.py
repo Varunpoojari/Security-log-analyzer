@@ -1,7 +1,8 @@
 import argparse
 import json
 import sys
-from datetime import datetime, timezone
+from collections import deque
+from datetime import datetime, timedelta, timezone
 
 import pandas as pd
 
@@ -14,17 +15,25 @@ class SecurityLogAnalyzer:
     This class will grow more sophisticated as we add more features.
     """
 
-    def __init__(self, failed_login_threshold=5):
+    def __init__(self, failed_login_threshold=5, window_minutes=None):
         """
         Initialize the analyzer with basic settings
 
         Args:
             failed_login_threshold (int): An IP address is flagged when it has
                 more than this many failed login attempts.
+            window_minutes (float): If given, only failures that fall within
+                this many minutes of each other are counted together. By
+                default all failures in the log are counted.
         """
         self.log_data = None
         self.anomalies = []
         self.failed_login_threshold = failed_login_threshold
+        if window_minutes is not None and not 0 < window_minutes < float("inf"):
+            raise ValueError("window_minutes must be a positive number")
+        self.window = (
+            None if window_minutes is None else timedelta(minutes=window_minutes)
+        )
 
     def load_log_file(self, file_path):
         """
@@ -86,7 +95,8 @@ class SecurityLogAnalyzer:
 
         Raises:
             ValueError: If the log data has entries but is missing a column
-                the analysis needs.
+                the analysis needs, or a time window is set and a login event
+                has no readable timestamp.
         """
         if self.log_data is None:
             return "No log data loaded"
@@ -108,7 +118,10 @@ class SecurityLogAnalyzer:
         ]
 
         # Group by IP address to find suspicious activity
-        ip_counts = failed_logins["source_ip"].value_counts()
+        if self.window is None:
+            ip_counts = failed_logins["source_ip"].value_counts()
+        else:
+            ip_counts = self._busiest_window_counts()
         suspicious_ips = ip_counts[ip_counts > self.failed_login_threshold].index.tolist()
 
         # Record findings
@@ -124,28 +137,58 @@ class SecurityLogAnalyzer:
         return self.anomalies
 
     def _events_in_time_order(self):
-        """Login events sorted by timestamp, or in file order if any is unreadable."""
+        """Login events paired with their times, in time order.
+
+        If any timestamp is unreadable the events stay in file order with no
+        times, unless a time window is set, which cannot work without them.
+        """
         logins = self.log_data[self.log_data["event_type"] == "login_attempt"]
-        if "timestamp" not in logins.columns:
-            return logins
-        times = pd.to_datetime(
-            logins["timestamp"], errors="coerce", utc=True, format="ISO8601"
-        )
-        if times.isna().any():
-            return logins
-        return logins.loc[times.sort_values(kind="stable").index]
+        times = None
+        if "timestamp" in logins.columns:
+            times = pd.to_datetime(
+                logins["timestamp"], errors="coerce", utc=True, format="ISO8601"
+            )
+        if times is None or times.isna().any():
+            if self.window is not None and not logins.empty:
+                raise ValueError(
+                    "A time window needs a readable timestamp on every login event"
+                )
+            return [(None, event) for event in logins.to_dict("records")]
+        order = times.sort_values(kind="stable").index
+        return list(zip(times.loc[order], logins.loc[order].to_dict("records")))
+
+    def _count_failure(self, recent, when):
+        """Add a failure to an IP's recent ones, dropping any outside the window."""
+        recent.append(when)
+        if self.window is not None:
+            while when - recent[0] > self.window:
+                recent.popleft()
+        return len(recent)
+
+    def _busiest_window_counts(self):
+        """For each IP, the most failures seen within one time window."""
+        recent, busiest = {}, {}
+        for when, event in self._events_in_time_order():
+            if event["status"] == "failed" and pd.notna(event["source_ip"]):
+                ip = event["source_ip"]
+                count = self._count_failure(recent.setdefault(ip, deque()), when)
+                busiest[ip] = max(busiest.get(ip, 0), count)
+        return pd.Series(busiest, dtype="int64").sort_values(ascending=False)
 
     def _successes_after_failures(self):
         """Successful logins preceded by more failures than the threshold."""
         failures = {}
         findings = []
-        for event in self._events_in_time_order().to_dict("records"):
+        for when, event in self._events_in_time_order():
             ip, status = event["source_ip"], event["status"]
             if status == "failed":
-                failures[ip] = failures.get(ip, 0) + 1
+                self._count_failure(failures.setdefault(ip, deque()), when)
             elif status == "success":
                 # A success ends the run, so each one is judged on its own
-                count = failures.pop(ip, 0)
+                recent = failures.pop(ip, ())
+                if self.window is not None:
+                    recent = [t for t in recent if when - t <= self.window]
+                count = len(recent)
                 if count > self.failed_login_threshold:
                     findings.append({
                         "type": "successful_login_after_failures",
@@ -174,9 +217,20 @@ def main(argv=None):
         default=5,
         help="flag IPs with more than this many failed logins (default: 5)",
     )
+    parser.add_argument(
+        "-w",
+        "--window",
+        type=float,
+        metavar="MINUTES",
+        help="only count failures that happen within this many minutes",
+    )
     args = parser.parse_args(argv)
+    if args.window is not None and not 0 < args.window < float("inf"):
+        parser.error("--window must be a positive number")
 
-    analyzer = SecurityLogAnalyzer(failed_login_threshold=args.threshold)
+    analyzer = SecurityLogAnalyzer(
+        failed_login_threshold=args.threshold, window_minutes=args.window
+    )
     print("Starting security log analysis...")
 
     if not analyzer.load_log_file(args.log_file):

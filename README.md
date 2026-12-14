@@ -36,6 +36,7 @@ pip install pandas
 ```bash
 python log_analyzer.py                      # analyzes security_logs.json
 python log_analyzer.py path/to/logs.json -t 10   # custom file and threshold
+python log_analyzer.py -w 10                     # failures within 10 minutes
 ```
 
 ## Configuration
@@ -49,6 +50,8 @@ analyzer = SecurityLogAnalyzer(failed_login_threshold=10)
 analyzer.load_log_file("security_logs.json")
 anomalies = analyzer.detect_basic_anomalies()
 ```
+
+By default every failure in the log counts, however far apart. Set a time window (`--window MINUTES`, or `window_minutes=`) to flag only bursts, so that a few mistyped passwords spread over weeks are not reported. A window needs an ISO 8601 timestamp on every login event.
 
 `detect_basic_anomalies()` re-analyzes the loaded data each time it is called, so calling it again does not duplicate findings. Blank lines in the log file are ignored, and an invalid JSON line is reported with its line number.
 

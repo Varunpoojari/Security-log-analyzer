@@ -221,3 +221,47 @@ def test_an_earlier_success_resets_the_failure_count(loaded):
     events += [timed(m, "failed") for m in range(4, 7)] + [timed(7, "success")]
 
     assert not successes(loaded(events).detect_basic_anomalies())
+
+
+def minutes_apart(step, statuses):
+    return [timed(i * step, status) for i, status in enumerate(statuses)]
+
+
+def test_window_ignores_failures_spread_over_time(loaded):
+    events = minutes_apart(9, ["failed"] * 6 + ["success"])
+
+    assert loaded(events).detect_basic_anomalies()
+    assert not loaded(events, window_minutes=10).detect_basic_anomalies()
+
+
+def test_window_flags_a_burst_and_reports_its_size(loaded):
+    events = [timed(0, "failed")] + [timed(30 + m, "failed") for m in range(6)]
+    events.append(timed(37, "success"))
+
+    found = loaded(events, window_minutes=10).detect_basic_anomalies()
+
+    assert [(a["type"], a["count"]) for a in found] == [
+        ("suspicious_login_attempts", 6),
+        ("successful_login_after_failures", 6),
+    ]
+
+
+def test_window_does_not_link_a_late_success_to_old_failures(loaded):
+    events = [timed(m, "failed") for m in range(6)] + [timed(50, "success")]
+
+    found = loaded(events, window_minutes=10).detect_basic_anomalies()
+
+    assert not successes(found)
+
+
+def test_window_needs_readable_timestamps(loaded):
+    events = [dict(event(), timestamp="not a time")]
+
+    with pytest.raises(ValueError, match="timestamp"):
+        loaded(events, window_minutes=10).detect_basic_anomalies()
+
+
+@pytest.mark.parametrize("window", [0, -1, float("nan"), float("inf")])
+def test_window_must_be_positive(window):
+    with pytest.raises(ValueError):
+        SecurityLogAnalyzer(window_minutes=window)
