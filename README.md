@@ -7,6 +7,7 @@ A Python-based security log analyzer that detects anomalies in security logs. Th
 - Load and parse JSON-formatted security logs
 - Detect suspicious login patterns
 - Flag a successful login that follows repeated failures from the same IP (likely a guessed password)
+- Flag an account whose logins fail from many different IPs (an attack spread out to stay under the per-IP threshold)
 - Identify potential security threats
 - Simple and extensible design
 
@@ -53,6 +54,8 @@ anomalies = analyzer.detect_basic_anomalies()
 
 By default every failure in the log counts, however far apart. Set a time window (`--window MINUTES`, or `window_minutes=`) to flag only bursts, so that a few mistyped passwords spread over weeks are not reported. A window needs an ISO 8601 timestamp on every login event.
 
+An account is flagged when its logins fail from more than 3 different IP addresses (`--account-ips COUNT`, or `account_ip_threshold=`). The time window applies here too. This check needs a `username` in the log events; events without one are skipped.
+
 `detect_basic_anomalies()` re-analyzes the loaded data each time it is called, so calling it again does not duplicate findings. Blank lines in the log file are ignored, and an invalid JSON line is reported with its line number.
 
 ## Running the Tests
@@ -70,6 +73,9 @@ Each log entry should be a JSON object with the following structure:
     "timestamp": "2024-02-02T10:00:00",
     "event_type": "login_attempt",
     "source_ip": "192.168.1.100",
+    "username": "alice",
     "status": "failed"
 }
 ```
+
+`username` is optional. `timestamp` is needed only when a time window is set.

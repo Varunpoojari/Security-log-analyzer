@@ -1,7 +1,7 @@
 import argparse
 import json
 import sys
-from collections import deque
+from collections import Counter, deque
 from datetime import datetime, timedelta, timezone
 
 import pandas as pd
@@ -15,7 +15,7 @@ class SecurityLogAnalyzer:
     This class will grow more sophisticated as we add more features.
     """
 
-    def __init__(self, failed_login_threshold=5, window_minutes=None):
+    def __init__(self, failed_login_threshold=5, window_minutes=None, account_ip_threshold=3):
         """
         Initialize the analyzer with basic settings
 
@@ -25,10 +25,13 @@ class SecurityLogAnalyzer:
             window_minutes (float): If given, only failures that fall within
                 this many minutes of each other are counted together. By
                 default all failures in the log are counted.
+            account_ip_threshold (int): An account is flagged when logins to it
+                failed from more than this many different IP addresses.
         """
         self.log_data = None
         self.anomalies = []
         self.failed_login_threshold = failed_login_threshold
+        self.account_ip_threshold = account_ip_threshold
         if window_minutes is not None and not 0 < window_minutes < float("inf"):
             raise ValueError("window_minutes must be a positive number")
         self.window = (
@@ -85,6 +88,9 @@ class SecurityLogAnalyzer:
         - IP addresses with many failed login attempts
         - successful logins that follow that many failures from the same IP,
           which suggests a password was guessed
+        - accounts whose logins fail from many IP addresses, which suggests an
+          attack spread out to keep each address under the threshold. This
+          needs a "username" in the log; events without one are skipped.
 
         Each call re-analyzes the loaded data and replaces the previous
         findings, so calling it more than once does not duplicate anomalies.
@@ -134,6 +140,7 @@ class SecurityLogAnalyzer:
             })
 
         self.anomalies.extend(self._successes_after_failures())
+        self.anomalies.extend(self._accounts_attacked_from_many_ips())
         return self.anomalies
 
     def _events_in_time_order(self):
@@ -198,6 +205,40 @@ class SecurityLogAnalyzer:
                     })
         return findings
 
+    def _accounts_attacked_from_many_ips(self):
+        """Accounts with failed logins from more IPs than the threshold."""
+        if "username" not in self.log_data.columns:
+            return []
+        recent = {}  # account -> failures as (time, ip), oldest first
+        seen = {}  # account -> failures per IP among the recent ones
+        worst = {}  # account -> (number of IPs, number of failures)
+        for when, event in self._events_in_time_order():
+            account, ip = event["username"], event["source_ip"]
+            if event["status"] != "failed" or pd.isna(ip) or not isinstance(account, str):
+                continue
+            failures = recent.setdefault(account, deque())
+            ips = seen.setdefault(account, Counter())
+            failures.append((when, ip))
+            ips[ip] += 1
+            while self.window is not None and when - failures[0][0] > self.window:
+                old_ip = failures.popleft()[1]
+                ips[old_ip] -= 1
+                if not ips[old_ip]:
+                    del ips[old_ip]
+            worst[account] = max(worst.get(account, (0, 0)), (len(ips), len(failures)))
+
+        return [
+            {
+                "type": "distributed_login_attempts",
+                "username": account,
+                "ip_count": ip_count,
+                "count": count,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            for account, (ip_count, count) in sorted(worst.items(), key=lambda i: i[1], reverse=True)
+            if ip_count > self.account_ip_threshold
+        ]
+
 
 def main(argv=None):
     """Command-line entry point. Returns a process exit code."""
@@ -224,12 +265,22 @@ def main(argv=None):
         metavar="MINUTES",
         help="only count failures that happen within this many minutes",
     )
+    parser.add_argument(
+        "-a",
+        "--account-ips",
+        type=int,
+        default=3,
+        metavar="COUNT",
+        help="flag accounts with failed logins from more than this many IPs (default: 3)",
+    )
     args = parser.parse_args(argv)
     if args.window is not None and not 0 < args.window < float("inf"):
         parser.error("--window must be a positive number")
 
     analyzer = SecurityLogAnalyzer(
-        failed_login_threshold=args.threshold, window_minutes=args.window
+        failed_login_threshold=args.threshold,
+        window_minutes=args.window,
+        account_ip_threshold=args.account_ips,
     )
     print("Starting security log analysis...")
 
@@ -246,7 +297,12 @@ def main(argv=None):
     if anomalies:
         print("\nDetected Anomalies:")
         for anomaly in anomalies:
-            print(f"\nSuspicious activity from IP: {anomaly['ip_address']}")
+            if anomaly["type"] == "distributed_login_attempts":
+                # Usernames are chosen by the client: !a escapes terminal codes
+                print(f"\nAccount attacked from many IPs: {anomaly['username']!a}")
+                print(f"Number of source IPs: {anomaly['ip_count']}")
+            else:
+                print(f"\nSuspicious activity from IP: {anomaly['ip_address']}")
             if anomaly["type"] == "successful_login_after_failures":
                 print("Login SUCCEEDED after repeated failures: check this account")
             print(f"Number of failed attempts: {anomaly['count']}")

@@ -265,3 +265,60 @@ def test_window_needs_readable_timestamps(loaded):
 def test_window_must_be_positive(window):
     with pytest.raises(ValueError):
         SecurityLogAnalyzer(window_minutes=window)
+
+
+def account_failures(ips, username="alice", minutes_apart=1):
+    return [
+        {**event(ip=ip), "username": username,
+         "timestamp": f"2024-02-02T{10 + i * minutes_apart // 60:02}:{i * minutes_apart % 60:02}:00"}
+        for i, ip in enumerate(ips)
+    ]
+
+
+def test_account_attacked_from_many_ips_is_flagged(loaded):
+    ips = [f"10.0.0.{n}" for n in range(4)]
+    anomalies = loaded(account_failures(ips + ips[:1])).detect_basic_anomalies()
+
+    assert [(a["type"], a["username"], a["ip_count"], a["count"]) for a in anomalies] == [
+        ("distributed_login_attempts", "alice", 4, 5)
+    ]
+
+
+def test_account_ip_threshold_is_exclusive_and_counts_distinct_ips(loaded):
+    events = account_failures(["10.0.0.1", "10.0.0.2", "10.0.0.3", "10.0.0.1"])
+
+    assert loaded(events).detect_basic_anomalies() == []
+    assert len(loaded(events, account_ip_threshold=2).detect_basic_anomalies()) == 1
+
+
+def test_different_accounts_are_not_added_together(loaded):
+    events = [e for n in range(4) for e in account_failures([f"10.0.0.{n}"], username=f"user{n}")]
+
+    assert loaded(events).detect_basic_anomalies() == []
+
+
+def test_window_applies_to_attacked_accounts(loaded):
+    ips = [f"10.0.0.{n}" for n in range(4)]
+    spread = account_failures(ips, minutes_apart=20)
+    burst = account_failures(ips, minutes_apart=3)
+
+    assert loaded(spread, window_minutes=10).detect_basic_anomalies() == []
+    assert len(loaded(burst, window_minutes=10).detect_basic_anomalies()) == 1
+
+
+def test_events_without_a_username_are_skipped(loaded):
+    events = [event(ip=f"10.0.0.{n}") for n in range(5)]
+    mixed = events + account_failures(["10.0.0.9"]) + [{**event(), "username": ["x"]}]
+
+    assert loaded(events).detect_basic_anomalies() == []
+    assert loaded(mixed).detect_basic_anomalies() == []
+
+
+def test_cli_escapes_terminal_codes_in_usernames(tmp_path, capsys):
+    events = account_failures([f"10.0.0.{n}" for n in range(3)], username="a\x1b[2Jb")
+
+    assert main([write_logs(tmp_path / "logs.json", events), "--account-ips", "2"]) == 0
+
+    out = capsys.readouterr().out
+    assert "\x1b" not in out
+    assert "Number of source IPs: 3" in out
