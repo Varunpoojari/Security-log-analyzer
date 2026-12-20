@@ -204,6 +204,37 @@ def test_success_after_many_failures_is_flagged(loaded):
     assert [(a["ip_address"], a["count"]) for a in found] == [("10.0.0.1", 6)]
 
 
+def test_success_finding_names_the_login_and_account(loaded):
+    events = [timed(m, "failed") for m in range(6)]
+    events.append({**timed(8, "success"), "username": "alice"})
+
+    [found] = successes(loaded(events).detect_basic_anomalies())
+
+    assert found["login_time"] == "2024-02-02T10:08:00+00:00"
+    assert found["username"] == "alice"
+    json.dumps(found)
+
+
+def test_success_finding_without_times_or_username(loaded):
+    events = [event() for _ in range(6)] + [{**event(status="success"), "timestamp": "?"}]
+
+    [found] = successes(loaded(events).detect_basic_anomalies())
+
+    assert found["login_time"] is None
+    assert found["username"] is None
+
+
+def test_cli_prints_the_compromised_login(tmp_path, capsys):
+    events = [timed(m, "failed") for m in range(6)]
+    events.append({**timed(8, "success"), "username": "bob\x1b[2J"})
+
+    assert main([write_logs(tmp_path / "logs.json", events)]) == 0
+
+    out = capsys.readouterr().out
+    assert "Account: 'bob\\x1b[2J'" in out
+    assert "Successful login at: 2024-02-02T10:08:00+00:00" in out
+
+
 def test_order_comes_from_timestamps_not_file_position(loaded):
     events = [timed(6, "success")] + [timed(m, "failed") for m in range(6)]
 

@@ -6,7 +6,7 @@ A Python-based security log analyzer that detects anomalies in security logs. Th
 
 - Load and parse JSON-formatted security logs
 - Detect suspicious login patterns
-- Flag a successful login that follows repeated failures from the same IP (likely a guessed password)
+- Flag a successful login that follows repeated failures from the same IP (likely a guessed password); the finding names the account (when the log has a `username`) and the time of the successful login
 - Flag an account whose logins fail from many different IPs (an attack spread out to stay under the per-IP threshold)
 - Identify potential security threats
 - Simple and extensible design

@@ -197,10 +197,14 @@ class SecurityLogAnalyzer:
                     recent = [t for t in recent if when - t <= self.window]
                 count = len(recent)
                 if count > self.failed_login_threshold:
+                    account = event.get("username")
                     findings.append({
                         "type": "successful_login_after_failures",
                         "ip_address": ip,
                         "count": count,
+                        # Which login succeeded, so it can be found and checked
+                        "login_time": None if when is None else when.isoformat(),
+                        "username": account if isinstance(account, str) else None,
                         "timestamp": datetime.now(timezone.utc).isoformat()
                     })
         return findings
@@ -305,6 +309,11 @@ def main(argv=None):
                 print(f"\nSuspicious activity from IP: {anomaly['ip_address']}")
             if anomaly["type"] == "successful_login_after_failures":
                 print("Login SUCCEEDED after repeated failures: check this account")
+                if anomaly["username"] is not None:
+                    # Usernames are chosen by the client: !a escapes terminal codes
+                    print(f"Account: {anomaly['username']!a}")
+                if anomaly["login_time"] is not None:
+                    print(f"Successful login at: {anomaly['login_time']}")
             print(f"Number of failed attempts: {anomaly['count']}")
             print(f"Detected at: {anomaly['timestamp']}")
     else:
