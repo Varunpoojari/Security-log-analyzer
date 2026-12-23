@@ -38,6 +38,7 @@ pip install pandas
 python log_analyzer.py                      # analyzes security_logs.json
 python log_analyzer.py path/to/logs.json -t 10   # custom file and threshold
 python log_analyzer.py -w 10                     # failures within 10 minutes
+python log_analyzer.py --json > findings.json    # machine-readable output
 ```
 
 ## Configuration

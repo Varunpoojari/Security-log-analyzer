@@ -353,3 +353,33 @@ def test_cli_escapes_terminal_codes_in_usernames(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "\x1b" not in out
     assert "Number of source IPs: 3" in out
+
+
+def test_cli_json_output_is_parseable_and_alone_on_stdout(tmp_path, capsys):
+    events = [timed(m, "failed") for m in range(6)]
+    events.append({**timed(8, "success"), "username": "bob\x1b[2J"})
+
+    assert main([write_logs(tmp_path / "logs.json", events), "--json"]) == 0
+
+    captured = capsys.readouterr()
+    anomalies = json.loads(captured.out)
+    assert [a["type"] for a in anomalies] == [
+        "suspicious_login_attempts",
+        "successful_login_after_failures",
+    ]
+    assert anomalies[1]["username"] == "bob\x1b[2J"
+    assert anomalies[1]["login_time"] == "2024-02-02T10:08:00+00:00"
+    assert "\x1b" not in captured.out
+    assert "Starting security log analysis" in captured.err
+
+
+def test_cli_json_output_without_anomalies_is_an_empty_array(tmp_path, capsys):
+    assert main([write_logs(tmp_path / "logs.json", [event()]), "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == []
+
+
+def test_cli_json_errors_go_to_stderr(tmp_path, capsys):
+    assert main([str(tmp_path / "missing.json"), "--json"]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "Error loading log file" in captured.err

@@ -1,4 +1,5 @@
 import argparse
+import contextlib
 import json
 import sys
 from collections import Counter, deque
@@ -277,6 +278,12 @@ def main(argv=None):
         metavar="COUNT",
         help="flag accounts with failed logins from more than this many IPs (default: 3)",
     )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="print the anomalies as a JSON array on stdout, for a SIEM or script; "
+        "progress and error messages go to stderr",
+    )
     args = parser.parse_args(argv)
     if args.window is not None and not 0 < args.window < float("inf"):
         parser.error("--window must be a positive number")
@@ -286,19 +293,26 @@ def main(argv=None):
         window_minutes=args.window,
         account_ip_threshold=args.account_ips,
     )
-    print("Starting security log analysis...")
+    # With --json, stdout carries only the JSON so it can be piped or parsed
+    messages = sys.stderr if args.json else sys.stdout
+    with contextlib.redirect_stdout(messages):
+        print("Starting security log analysis...")
 
-    if not analyzer.load_log_file(args.log_file):
-        return 1
-    print("Log file loaded successfully!")
+        if not analyzer.load_log_file(args.log_file):
+            return 1
+        print("Log file loaded successfully!")
 
-    try:
-        anomalies = analyzer.detect_basic_anomalies()
-    except ValueError as e:
-        print(f"Error analyzing log file: {e}")
-        return 1
+        try:
+            anomalies = analyzer.detect_basic_anomalies()
+        except ValueError as e:
+            print(f"Error analyzing log file: {e}")
+            return 1
 
-    if anomalies:
+    if args.json:
+        # json.dumps escapes control characters, so client-chosen usernames
+        # cannot carry terminal codes through this path either
+        print(json.dumps(anomalies, indent=2))
+    elif anomalies:
         print("\nDetected Anomalies:")
         for anomaly in anomalies:
             if anomaly["type"] == "distributed_login_attempts":
