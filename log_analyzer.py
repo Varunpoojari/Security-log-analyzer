@@ -189,6 +189,11 @@ class SecurityLogAnalyzer:
         findings = []
         for when, event in self._events_in_time_order():
             ip, status = event["source_ip"], event["status"]
+            # An event with no source IP cannot be tied to a run of failures
+            # from one address, and grouping all of them under one missing
+            # value would report a run that no single client made.
+            if pd.isna(ip):
+                continue
             if status == "failed":
                 self._count_failure(failures.setdefault(ip, deque()), when)
             elif status == "success":

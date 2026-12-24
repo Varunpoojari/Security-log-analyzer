@@ -345,6 +345,27 @@ def test_events_without_a_username_are_skipped(loaded):
     assert loaded(mixed).detect_basic_anomalies() == []
 
 
+def test_events_without_a_source_ip_are_skipped(loaded):
+    # Failures with no address cannot be tied to one client, so a success
+    # that follows them is not a run of guesses from a single IP.
+    missing = [event(ip=None) for _ in range(6)] + [event(ip=None, status="success")]
+
+    assert loaded(missing).detect_basic_anomalies() == []
+    assert loaded(missing, window_minutes=10).detect_basic_anomalies() == []
+
+
+def test_a_real_ip_is_still_flagged_alongside_events_without_one(loaded):
+    events = [event(ip=None) for _ in range(6)]
+    events += [event() for _ in range(6)] + [event(status="success")]
+
+    anomalies = loaded(events).detect_basic_anomalies()
+
+    assert [(a["type"], a["ip_address"], a["count"]) for a in anomalies] == [
+        ("suspicious_login_attempts", "10.0.0.1", 6),
+        ("successful_login_after_failures", "10.0.0.1", 6),
+    ]
+
+
 def test_cli_escapes_terminal_codes_in_usernames(tmp_path, capsys):
     events = account_failures([f"10.0.0.{n}" for n in range(3)], username="a\x1b[2Jb")
 
