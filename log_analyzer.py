@@ -10,6 +10,15 @@ import pandas as pd
 REQUIRED_COLUMNS = ("event_type", "status", "source_ip")
 
 
+def _is_single_ip(value):
+    """Whether a source_ip names one address, so events can be grouped by it.
+
+    Missing values do not, and neither do the lists or objects that some
+    systems log for forwarded requests.
+    """
+    return pd.api.types.is_scalar(value) and pd.notna(value)
+
+
 class SecurityLogAnalyzer:
     """
     A basic security log analyzer that can detect simple anomalies in log files.
@@ -122,6 +131,7 @@ class SecurityLogAnalyzer:
         failed_logins = self.log_data[
             (self.log_data["event_type"] == "login_attempt")
             & (self.log_data["status"] == "failed")
+            & self.log_data["source_ip"].map(_is_single_ip)
         ]
 
         # Group by IP address to find suspicious activity
@@ -177,7 +187,7 @@ class SecurityLogAnalyzer:
         """For each IP, the most failures seen within one time window."""
         recent, busiest = {}, {}
         for when, event in self._events_in_time_order():
-            if event["status"] == "failed" and pd.notna(event["source_ip"]):
+            if event["status"] == "failed" and _is_single_ip(event["source_ip"]):
                 ip = event["source_ip"]
                 count = self._count_failure(recent.setdefault(ip, deque()), when)
                 busiest[ip] = max(busiest.get(ip, 0), count)
@@ -189,10 +199,10 @@ class SecurityLogAnalyzer:
         findings = []
         for when, event in self._events_in_time_order():
             ip, status = event["source_ip"], event["status"]
-            # An event with no source IP cannot be tied to a run of failures
+            # An event with no single source IP cannot be tied to a run of failures
             # from one address, and grouping all of them under one missing
             # value would report a run that no single client made.
-            if pd.isna(ip):
+            if not _is_single_ip(ip):
                 continue
             if status == "failed":
                 self._count_failure(failures.setdefault(ip, deque()), when)
@@ -224,7 +234,9 @@ class SecurityLogAnalyzer:
         worst = {}  # account -> (number of IPs, number of failures)
         for when, event in self._events_in_time_order():
             account, ip = event["username"], event["source_ip"]
-            if event["status"] != "failed" or pd.isna(ip) or not isinstance(account, str):
+            if event["status"] != "failed" or not isinstance(account, str):
+                continue
+            if not _is_single_ip(ip):
                 continue
             failures = recent.setdefault(account, deque())
             ips = seen.setdefault(account, Counter())

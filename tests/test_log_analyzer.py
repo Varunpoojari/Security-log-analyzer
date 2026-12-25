@@ -354,6 +354,25 @@ def test_events_without_a_source_ip_are_skipped(loaded):
     assert loaded(missing, window_minutes=10).detect_basic_anomalies() == []
 
 
+@pytest.mark.parametrize("window", [None, 10])
+@pytest.mark.parametrize("bad_ip", [["10.0.0.9"], ["10.0.0.8", "10.0.0.9"], {"v4": "10.0.0.9"}])
+def test_a_malformed_source_ip_does_not_stop_the_analysis(loaded, bad_ip, window):
+    # Forwarded-for fields are often logged as a list. One such event must not
+    # hide the attack recorded in the rest of the log.
+    attack = [timed(m, "failed") for m in range(6)] + [timed(7, "success")]
+    malformed = [
+        {**timed(8, status), "source_ip": bad_ip, "username": "alice"}
+        for status in ("failed", "success")
+    ]
+
+    anomalies = loaded(attack + malformed, window_minutes=window).detect_basic_anomalies()
+
+    assert [(a["type"], a["count"]) for a in anomalies] == [
+        ("suspicious_login_attempts", 6),
+        ("successful_login_after_failures", 6),
+    ]
+
+
 def test_a_real_ip_is_still_flagged_alongside_events_without_one(loaded):
     events = [event(ip=None) for _ in range(6)]
     events += [event() for _ in range(6)] + [event(status="success")]
