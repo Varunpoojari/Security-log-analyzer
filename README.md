@@ -79,4 +79,4 @@ Each log entry should be a JSON object with the following structure:
 }
 ```
 
-`username` is optional. `timestamp` is needed only when a time window is set.
+`source_ip` must be a single address: an event where it is missing, a list or an object is skipped, and the rest of the log is still analyzed. `username` is optional. `timestamp` is needed only when a time window is set.
