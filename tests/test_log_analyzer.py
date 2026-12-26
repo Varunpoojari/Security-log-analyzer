@@ -395,6 +395,20 @@ def test_cli_escapes_terminal_codes_in_usernames(tmp_path, capsys):
     assert "Number of source IPs: 3" in out
 
 
+def test_cli_escapes_terminal_codes_in_source_ips(tmp_path, capsys):
+    # Systems behind a proxy often log a client-supplied forwarded address
+    ip = "10.0.0.1\x1b[2J\x1b]0;owned\x07"
+    events = [timed(m, "failed", ip=ip) for m in range(6)]
+    events.append(timed(8, "success", ip=ip))
+
+    assert main([write_logs(tmp_path / "logs.json", events)]) == 0
+
+    out = capsys.readouterr().out
+    assert "\x1b" not in out
+    assert "\x07" not in out
+    assert "Suspicious activity from IP: 10.0.0.1\\x1b[2J" in out
+
+
 def test_cli_json_output_is_parseable_and_alone_on_stdout(tmp_path, capsys):
     events = [timed(m, "failed") for m in range(6)]
     events.append({**timed(8, "success"), "username": "bob\x1b[2J"})

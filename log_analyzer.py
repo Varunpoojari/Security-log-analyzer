@@ -337,7 +337,10 @@ def main(argv=None):
                 print(f"\nAccount attacked from many IPs: {anomaly['username']!a}")
                 print(f"Number of source IPs: {anomaly['ip_count']}")
             else:
-                print(f"\nSuspicious activity from IP: {anomaly['ip_address']}")
+                # Forwarded addresses can be client-chosen too: escape terminal
+                # codes, but without the quotes !a would add to a plain address
+                ip = str(anomaly["ip_address"]).encode("unicode_escape").decode("ascii")
+                print(f"\nSuspicious activity from IP: {ip}")
             if anomaly["type"] == "successful_login_after_failures":
                 print("Login SUCCEEDED after repeated failures: check this account")
                 if anomaly["username"] is not None:
