@@ -427,6 +427,25 @@ def test_cli_json_output_is_parseable_and_alone_on_stdout(tmp_path, capsys):
     assert "Starting security log analysis" in captured.err
 
 
+@pytest.mark.parametrize("window", [[], ["--window", "10"]])
+def test_cli_json_output_stays_valid_for_an_out_of_range_source_ip(tmp_path, capsys, window):
+    # 1e999 is a valid JSON number that Python reads as infinity, which
+    # json.dumps would write as the non-standard token Infinity
+    lines = [json.dumps(timed(m, "failed")) for m in range(6)]
+    lines += [json.dumps(timed(m, "failed", ip=0)).replace(" 0,", " 1e999,") for m in range(6)]
+    (tmp_path / "logs.json").write_text("\n".join(lines))
+
+    assert main([str(tmp_path / "logs.json"), "--json", *window]) == 0
+
+    def reject(token):
+        raise ValueError(f"not valid JSON: {token}")
+
+    anomalies = json.loads(capsys.readouterr().out, parse_constant=reject)
+    assert [(a["type"], a["ip_address"]) for a in anomalies] == [
+        ("suspicious_login_attempts", "10.0.0.1"),
+    ]
+
+
 def test_cli_json_output_without_anomalies_is_an_empty_array(tmp_path, capsys):
     assert main([write_logs(tmp_path / "logs.json", [event()]), "--json"]) == 0
     assert json.loads(capsys.readouterr().out) == []

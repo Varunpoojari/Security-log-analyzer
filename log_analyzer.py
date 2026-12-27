@@ -1,6 +1,7 @@
 import argparse
 import contextlib
 import json
+import math
 import sys
 from collections import Counter, deque
 from datetime import datetime, timedelta, timezone
@@ -14,8 +15,12 @@ def _is_single_ip(value):
     """Whether a source_ip names one address, so events can be grouped by it.
 
     Missing values do not, and neither do the lists or objects that some
-    systems log for forwarded requests.
+    systems log for forwarded requests. Nor does a number too large to hold,
+    such as 1e999: every one of them reads as infinity, so they would be
+    grouped together, and infinity cannot be written back out as JSON.
     """
+    if isinstance(value, float) and math.isinf(value):
+        return False
     return pd.api.types.is_scalar(value) and pd.notna(value)
 
 
