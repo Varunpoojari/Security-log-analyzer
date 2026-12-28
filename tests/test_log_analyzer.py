@@ -298,6 +298,29 @@ def test_window_must_be_positive(window):
         SecurityLogAnalyzer(window_minutes=window)
 
 
+@pytest.mark.parametrize("option", ["failed_login_threshold", "account_ip_threshold"])
+@pytest.mark.parametrize("value", [-1, 2.5, None, True])
+def test_thresholds_must_be_whole_numbers_of_zero_or_more(option, value):
+    with pytest.raises(ValueError, match=option):
+        SecurityLogAnalyzer(**{option: value})
+
+
+@pytest.mark.parametrize("option", ["--threshold", "--account-ips"])
+def test_cli_rejects_negative_thresholds(tmp_path, capsys, option):
+    path = write_logs(tmp_path / "logs.json", [event(), event(status="success")])
+
+    with pytest.raises(SystemExit) as exit_info:
+        main([path, option, "-1"])
+    assert exit_info.value.code == 2
+    assert f"{option} must be 0 or more" in capsys.readouterr().err
+
+
+def test_threshold_of_zero_flags_a_single_failure(loaded):
+    anomalies = loaded([event()], failed_login_threshold=0).detect_basic_anomalies()
+
+    assert [(a["type"], a["count"]) for a in anomalies] == [("suspicious_login_attempts", 1)]
+
+
 def account_failures(ips, username="alice", minutes_apart=1):
     return [
         {**event(ip=ip), "username": username,

@@ -2,6 +2,7 @@ import argparse
 import contextlib
 import json
 import math
+import numbers
 import sys
 from collections import Counter, deque
 from datetime import datetime, timedelta, timezone
@@ -43,6 +44,14 @@ class SecurityLogAnalyzer:
             account_ip_threshold (int): An account is flagged when logins to it
                 failed from more than this many different IP addresses.
         """
+        # A negative threshold would flag every IP and account with a single
+        # failure, and report successful logins after "0 failed attempts"
+        for name, value in (
+            ("failed_login_threshold", failed_login_threshold),
+            ("account_ip_threshold", account_ip_threshold),
+        ):
+            if not isinstance(value, numbers.Integral) or isinstance(value, bool) or value < 0:
+                raise ValueError(f"{name} must be a whole number of 0 or more")
         self.log_data = None
         self.anomalies = []
         self.failed_login_threshold = failed_login_threshold
@@ -307,6 +316,10 @@ def main(argv=None):
         "progress and error messages go to stderr",
     )
     args = parser.parse_args(argv)
+    if args.threshold < 0:
+        parser.error("--threshold must be 0 or more")
+    if args.account_ips < 0:
+        parser.error("--account-ips must be 0 or more")
     if args.window is not None and not 0 < args.window < float("inf"):
         parser.error("--window must be a positive number")
 
