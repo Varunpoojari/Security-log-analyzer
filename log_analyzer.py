@@ -92,6 +92,15 @@ class SecurityLogAnalyzer:
                             f"{line_number}: {e.msg}"
                         )
                         return False
+                    except (ValueError, RecursionError):
+                        # Valid JSON that Python cannot hold: an integer longer
+                        # than the int_max_str_digits limit (4300 digits), or
+                        # arrays and objects nested too deeply to decode
+                        print(
+                            f"Error loading log file: line {line_number} has a "
+                            f"number too long or values nested too deeply to read"
+                        )
+                        return False
                     if not isinstance(record, dict):
                         print(
                             f"Error loading log file: line {line_number} "

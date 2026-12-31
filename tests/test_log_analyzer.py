@@ -122,6 +122,20 @@ def test_invalid_json_reports_the_line_number(tmp_path, capsys):
     assert "line 2" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize(
+    "value",
+    ["1" * 5000, "[" * 100000 + "]" * 100000],
+    ids=["integer-too-long", "nested-too-deeply"],
+)
+def test_json_too_large_to_decode_reports_the_line_number(tmp_path, capsys, value):
+    path = tmp_path / "logs.json"
+    line = '{"event_type": "login_attempt", "status": "failed", "source_ip": %s}'
+    path.write_text(json.dumps(event()) + "\n" + line % value + "\n")
+
+    assert main([str(path)]) == 1
+    assert "line 2 has a number too long or values nested too deeply" in capsys.readouterr().out
+
+
 def test_missing_file_returns_false(tmp_path, capsys):
     analyzer = SecurityLogAnalyzer()
 
